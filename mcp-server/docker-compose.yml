@@ -15,4 +15,6 @@ services:
     env_file:
       - .env
     network_mode: host
+    volumes:
+      - ./public:/app/public
     command: node build/orchestrator.js

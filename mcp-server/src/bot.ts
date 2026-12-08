@@ -81,12 +81,12 @@ bot.hears(/умная проверка|проверь на спам/i, async (ct
     }
 
     const { summary, spam } = result.data;
-    let message = `📊 *Сводка по входящим:*\n${summary}\n`;
+    let message = `📊 Сводка по входящим:\n${summary}\n`;
 
     if (spam && spam.length > 0) {
-      message += `\n🗑 *Обнаружен спам (${spam.length} шт.):*\n`;
+      message += `\n🗑 Обнаружен спам (${spam.length} шт.):\n`;
       spam.forEach((item: any, idx: number) => {
-        message += `\n${idx + 1}. *От:* ${item.from || 'Неизвестно'}\n   *Тема:* ${item.subject || 'Без темы'}\n   *Причина:* ${item.reason || 'Реклама/мусор'}\n`;
+        message += `\n${idx + 1}. От: ${item.from || 'Неизвестно'}\n   Тема: ${item.subject || 'Без темы'}\n   Причина: ${item.reason || 'Реклама/мусор'}\n`;
       });
 
       const spamUids = spam.map((item: any) => item.uid).filter(Boolean);
@@ -98,15 +98,16 @@ bot.hears(/умная проверка|проверь на спам/i, async (ct
             [{ text: `🗑 Удалить спам (${spamUids.length})`, callback_data: `delete_spam:${spamUids.join(',')}` }]
           ]
         };
-        await ctx.replyWithMarkdown(message, { reply_markup: keyboard });
+        await ctx.reply(message, { reply_markup: keyboard });
       } else {
         message += `\n⚠️ Не удалось получить UID писем для удаления.`;
-        await ctx.replyWithMarkdown(message);
+        await ctx.reply(message);
       }
     } else {
       message += `\n✅ Спам не обнаружен. Ящик чист!`;
-      await ctx.replyWithMarkdown(message);
+      await ctx.reply(message);
     }
+
   } catch (error: any) {
     console.error("[DEBUG] Ошибка умной проверки:", error.message);
     await ctx.reply(`❌ Ошибка при анализе (проверьте, запущена ли Ollama на Казанове): ${error.message}`);

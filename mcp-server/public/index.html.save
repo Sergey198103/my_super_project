@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Второй Мозг — Петрович</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+        #code-panel {
+            position: fixed;
+            top: 0;
+            right: -500px;
+            width: 500px;
+            height: 100vh;
+            background: rgba(15, 23, 42, 0.98);
+            border-left: 1px solid #334155;
+            padding: 20px;
+            overflow-y: auto;
+            transition: right 0.3s ease;
+            z-index: 20;
+            font-family: 'Courier New', monospace;
+            font-size: 12px;
+            color: #e2e8f0;
+        }
+        #code-panel.active {
+            right: 0;
+        }
+        #code-panel h3 {
+            margin-top: 0;
+            color: #38bdf8;
+            font-family: 'Segoe UI', sans-serif;
+        }
+        #code-panel pre {
+            background: #0b1120;
+            padding: 15px;
+            border-radius: 6px;
+            overflow-x: auto;
+            white-space: pre-wrap;
+            word-wrap: break-word;
+        }
+        #close-panel {
+            position: absolute;
+            top: 10px;
+            right: 10px;
+            background: none;
+            border: none;
+            color: #64748b;
+            font-size: 20px;
+            cursor: pointer;
+        }
+        #close-panel:hover {
+            color: #e2e8f0;
+        }
+    <style>
+        body { margin: 0; background: #0b1120; overflow: hidden; font-family: 'Segoe UI', sans-serif; color: #e2e8f0; }
+        #graph { width: 100vw; height: 100vh; }
+        .node-group { cursor: grab; }
+        .node-group:active { cursor: grabbing; }
+        .link { stroke: #334155; stroke-opacity: 0.4; }
+        .link.calls { stroke: #38bdf8; stroke-opacity: 0.6; stroke-width: 1.5; }
+        .link.imports { stroke: #fbbf24; stroke-opacity: 0.6; stroke-width: 1.5; }
+        .link.contains { stroke: #a78bfa; stroke-opacity: 0.4; }
+        .link.declares { stroke: #34d399; stroke-opacity: 0.5; stroke-dasharray: 4 2; }
+        .label { fill: #e2e8f0; font-size: 11px; pointer-events: none; text-shadow: 0 1px 3px rgba(0,0,0,0.9); }
+        .legend { position: fixed; top: 20px; left: 20px; background: rgba(15, 23, 42, 0.9); padding: 15px; border-radius: 8px; border: 1px solid #334155; font-size: 12px; z-index: 10; }
+        .legend-item { display: flex; align-items: center; margin: 6px 0; }
+        .legend-color { width: 14px; height: 14px; border-radius: 50%; margin-right: 8px; }
+        .legend-line { width: 20px; height: 2px; margin-right: 8px; }
+        #status { position: fixed; bottom: 20px; left: 20px; color: #64748b; font-size: 12px; z-index: 10; }
+        #controls { position: fixed; bottom: 20px; right: 20px; color: #64748b; font-size: 11px; z-index: 10; text-align: right; background: rgba(15, 23, 42, 0.7); padding: 10px; border-radius: 6px; }
+    </style>
+</head>
+
+<body>
+    <div class="legend">
+        <div style="font-weight: bold; margin-bottom: 10px;">Легенда</div>
+        <div class="legend-item"><div class="legend-color" style="background:#38bdf8"></div>Файлы (.ts, .json, .yml)</div>
+        <div class="legend-item"><div class="legend-color" style="background:#34d399"></div>Функции и методы</div>
+        <div class="legend-item"><div class="legend-color" style="background:#fbbf24"></div>Зависимости (npm)</div>
+        <div class="legend-item"><div class="legend-color" style="background:#a78bfa"></div>Концепты</div>
+        <div style="margin-top: 10px; font-weight: bold;">Связи</div>
+        <div class="legend-item"><div class="legend-line" style="background:#38bdf8"></div>Вызовы (calls)</div>
+        <div class="legend-item"><div class="legend-line" style="background:#fbbf24"></div>Импорты</div>
+        <div class="legend-item"><div class="legend-line" style="background:#a78bfa"></div>Вложения (contains)</div>
+        <div class="legend-item"><div class="legend-line" style="background:#34d399; border-top: 2px dashed #34d399; height:0"></div>Объявления</div>
+    </div>
+    <div id="status">Загрузка графа...</div>
+    <div id="controls">Колёсико — зум<br>Тяни фон — панорама<br>Тяни узел — двигать узел<br>Двойной клик — сброс зума</div>
+    <div id="graph"></div>
+    <script>
+        const width = window.innerWidth;
+        const height = window.innerHeight;
+
+        function nodeColor(n) {
+ 	   if (n.callable) return "#34d399";                              // функции — зелёный
+ 	   if (n.fileType === 'concept' && n.external) return "#a78bfa";  // встроенные модули Node — фиолетовый
+ 	   if (n.fileType === 'concept') return "#fbbf24";                // npm-зависимости — жёлтый
+ 	   if (n.file && (n.file.endsWith('.ts') || n.file.endsWith('.js'))) return "#38bdf8"; // код — голубой
+ 	   return "#60a5fa";
+	}
+
+        function nodeRadius(n) {
+            if (n.callable) return 8;
+            if (n.file && (n.file === 'src/orchestrator.ts' || n.file === 'src/bot.ts' || n.file === 'src/index.ts')) return 18;
+            if (n.file) return 12;
+            return 6;
+        }
+
+        console.log('Начинаем загрузку графа...');
+	fetch('/api/graph')
+    	    .then(r => {
+        	console.log('Ответ получен:', r.status);
+        	return r.json();
+    	    })
+    	    .then(data => {
+        	console.log('Данные графа:', data);
+                document.getElementById('status').textContent = `Узлов: ${data.nodes.length} | Связей: ${data.links.length} | Зум: 1.00x`;
+
+                // Создаём svg БЕЗ viewBox
+                const svg = d3.select("#graph")
+                    .append("svg")
+                    .attr("width", width)
+                    .attr("height", height);
+
+                // Основная группа для всего содержимого
+                const g = svg.append("g");
+
+                // Zoom и pan
+                const zoom = d3.zoom()
+                    .scaleExtent([0.1, 4])
+                    .on("zoom", (event) => {
+                        g.attr("transform", event.transform);
+                        const currentZoom = event.transform.k.toFixed(2);
+                        document.getElementById('status').textContent = `Узлов: ${data.nodes.length} | Связей: ${data.links.length} | Зум: ${currentZoom}x`;
+                    });
+                svg.call(zoom);
+
+                // Двойной клик — сброс зума
+                svg.on("dblclick.zoom", null);
+                svg.on("dblclick", () => {
+                    svg.transition()
+                        .duration(750)
+                        .call(zoom.transform, d3.zoomIdentity);
+                });
+
+                const simulation = d3.forceSimulation(data.nodes)
+                    .force("link", d3.forceLink(data.links).id(d => d.id).distance(60))
+                    .force("charge", d3.forceManyBody().strength(-150))
+                    .force("collide", d3.forceCollide().radius(d => nodeRadius(d) + 20))
+		    .force("center", d3.forceCenter(width / 2, height / 2).strength(0.05))
+                    .alphaDecay(0.08)
+                    .alphaMin(0.001);
+
+                const link = g.append("g")
+                    .selectAll("line")
+                    .data(data.links)
+                    .join("line")
+                    .attr("class", d => `link ${d.relation || ''}`)
+                    .attr("stroke-width", 1.5);
+
+                const nodeGroup = g.append("g")
+                    .selectAll("g")
+                    .data(data.nodes)
+                    .join("g")
+                    .attr("class", "node-group")
+                    .call(d3.drag()
+                        .on("start", dragstarted)
+                        .on("drag", dragged)
+                        .on("end", dragended));
+
+                nodeGroup.append("circle")
+                    .attr("r", d => nodeRadius(d))
+                    .attr("fill", d => nodeColor(d))
+                    .attr("stroke", "#1e293b")
+                    .attr("stroke-width", 2);
+
+                nodeGroup.append("title")
+                    .text(d => `${d.label}\n${d.file || ''}`);
+
+                const label = g.append("g")
+                    .selectAll("text")
+                    .data(data.nodes)
+                    .join("text")
+                    .attr("class", "label")
+                    .text(d => d.label);
+
+                simulation.on("tick", () => {
+                    link
+                        .attr("x1", d => d.source.x)
+                        .attr("y1", d => d.source.y)
+                        .attr("x2", d => d.target.x)
+                        .attr("y2", d => d.target.y);
+
+                    nodeGroup.attr("transform", d => `translate(${d.x},${d.y})`);
+
+                    label
+                        .attr("x", d => d.x + nodeRadius(d) + 4)
+                        .attr("y", d => d.y + 4);
+                });
+
+                function dragstarted(event) {
+                    if (!event.active) simulation.alphaTarget(0.1).restart();
+                    event.subject.fx = event.subject.x;
+                    event.subject.fy = event.subject.y;
+                }
+                function dragged(event) {
+                    event.subject.fx = event.x;
+                    event.subject.fy = event.y;
+                }
+                function dragended(event) {
+                    if (!event.active) simulation.alphaTarget(0);
+                    event.subject.fx = null;
+                    event.subject.fy = null;
+                }
+            })
+            .catch(err => {
+    		console.error('Ошибка fetch:', err);
+    		document.getElementById('status').textContent = 'Ошибка загрузки графа: ' + err.message;
+	    });
+    </script>
+</body>
+</html>

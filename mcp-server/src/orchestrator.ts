@@ -2,6 +2,9 @@ import { Ollama } from 'ollama';
 import { ImapFlow } from 'imapflow';
 import express, { Request, Response } from 'express';
 import * as dotenv from 'dotenv';
+import * as path from 'path';
+import { fileURLToPath } from 'url';
+import * as fs from 'fs';
 
 dotenv.config();
 
@@ -10,6 +13,34 @@ app.use(express.json());
 
 const OLLAMA_HOST = "http://100.89.188.65:11434";
 const ollama = new Ollama({ host: OLLAMA_HOST });
+
+// ===== Thinking Orbs: статус оркестратора =====
+type OrchestratorState = 'idle' | 'reading_email' | 'thinking' | 'responding' | 'error';
+
+let orchestratorStatus: {
+  state: OrchestratorState;
+  message: string;
+  since: number;
+  processing: boolean;
+} = {
+  state: 'idle',
+  message: 'Ожидание команд',
+  since: Date.now(),
+  processing: false
+};
+
+function setStatus(state: OrchestratorState, message: string) {
+  orchestratorStatus = { state, message, since: Date.now(), processing: true };
+}
+
+function resetStatus() {
+  orchestratorStatus = { state: 'idle', message: 'Ожидание команд', since: Date.now(), processing: false };
+}
+
+app.get('/api/status', (req: Request, res: Response) => {
+  res.json(orchestratorStatus);
+});
+// ===== конец Thinking Orbs =====
 
 const EMAIL_USER = process.env.MAIL_USER || process.env.EMAIL_USER || "";
 const EMAIL_PASS = process.env.MAIL_PASSWORD || process.env.EMAIL_PASS || "";
@@ -70,7 +101,8 @@ const tools = [{
 
 async function runOrchestrator() {
     console.log("🧠 Отправляем запрос в Ollama...");
-const response: any = await ollama.chat({
+    setStatus('thinking', 'Qwen думает...');
+    const response: any = await ollama.chat({
     model: 'qwen-local:latest',
     messages: [
         {
@@ -107,6 +139,7 @@ const response: any = await ollama.chat({
         
         console.log(`🔧 Выполняем инструмент: ${toolCall.function.name}, аргументы:`, args);
         
+        setStatus('reading_email', 'Читаю почту...');
         const emails: any[] = await checkRecentEmails(args.count || 5);
         const emailText = emails.map((e) => `От: ${e.from}\nТема: ${e.subject}\nДата: ${e.date}\n---`).join('\n');
         
@@ -120,9 +153,12 @@ const response: any = await ollama.chat({
                 { role: 'tool', content: emailText, tool_call_id: toolCall.function.name }
             ] as any
         });
+	setStatus('responding', 'Отправляю ответ...');
+        setTimeout(() => resetStatus(), 3000);
         return finalResponse.message.content;
     }
-
+    setStatus('responding', 'Отправляю ответ...');
+    setTimeout(() => resetStatus(), 3000);
     return response.message.content || "Не удалось получить данные.";
 }
 
@@ -138,8 +174,10 @@ app.post('/check-mail', async (req: Request, res: Response) => {
 });
 
 app.post('/analyze-mail', async (req: Request, res: Response) => {
+    setStatus('thinking', 'Анализирую почту...');
     try {
-        const emails = await checkRecentEmails(10);
+        setStatus('reading_email', 'Читаю почту...');
+        const emails: any[] = await checkRecentEmails(10);
         const emailText = emails.map((e) => `UID: ${e.uid}\nОт: ${e.from}\nТема: ${e.subject}\nДата: ${e.date}`).join('\n---\n');
 
         const response: any = await ollama.chat({
@@ -147,33 +185,48 @@ app.post('/analyze-mail', async (req: Request, res: Response) => {
             messages: [
                 {
                     role: 'system',
-                    content: 'Ты строгий помощник. Проанализируй список писем. Раздели их на "Полезные" и "Спам/Реклама". Верни ответ СТРОГО в формате JSON с полями: "summary" (краткая сводка полезных дел, 2-3 предложения), "spam" (массив объектов вида {"uid": число, "from": "отправитель", "subject": "тема", "reason": "кратко почему это спам, 1 предложение"}). Не выдумывай UID, бери только из списка.'
+                    content: 'Ты парсер. Ты возвращаешь ТОЛЬКО JSON, без пояснений, без markdown, без кодовых блоков. Формат строго: {"summary":"краткая сводка полезных писем, 2-3 предложения","spam":[{"uid":число,"from":"отправитель","subject":"тема","reason":"почему спам"}]}. Если спама нет, верни {"summary":"текст","spam":[]}. UID бери только из списка, не выдумывай.'
                 },
                 {
                     role: 'user',
-                    content: `Вот список писем:\n${emailText}`
+                    content: `Проанализируй эти письма и найди спам:\n\n${emailText}`
                 }
-            ]
+            ],
+            options: {
+                temperature: 0.1
+            }
         });
 
         let result;
         try {
-            const jsonMatch = response.message.content.match(/\{[\s\S]*\}/);
-            const parsed = jsonMatch ? JSON.parse(jsonMatch[0]) : null;
-            result = parsed || { summary: response.message.content, spam: [] };
+            const content = response.message.content;
+            console.log('[DEBUG] Сырой ответ модели:', content);
+            
+            // Способ 1: ищем JSON в тексте
+            const jsonMatch = content.match(/\{[\s\S]*\}/);
+            if (jsonMatch) {
+                result = JSON.parse(jsonMatch[0]);
+            } else {
+                // Способ 2: если нет JSON, создаём структуру вручную
+                result = { summary: content, spam: [] };
+            }
+            
             if (!result.summary) result.summary = "Сводка не сформирована.";
             if (!Array.isArray(result.spam)) result.spam = [];
         } catch (e) {
-            result = { summary: "Не удалось распарсить ответ модели.", spam: [] };
-        }
-
+            console.error('[DEBUG] Ошибка парсинга:', e);
+            result = { summary: response.message.content || "Не удалось распарсить ответ модели.", spam: [] };
+        } 
+	setStatus('responding', 'Отправляю ответ...');
         res.json({ status: 'success', data: result });
-    } catch (error: any) {
-        res.status(500).json({ status: 'error', message: error.message });
-    }
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  } finally {
+    setTimeout(() => resetStatus(), 3000);
+  }
 });
-
 app.post('/delete-mails', async (req: Request, res: Response) => {
+    setStatus('thinking', 'Удаляю письма...');
     try {
         const { uids } = req.body;
         if (!uids || !Array.isArray(uids) || uids.length === 0) {
@@ -196,6 +249,7 @@ app.post('/delete-mails', async (req: Request, res: Response) => {
             for (const uid of uids) {
                 await client.messageDelete({ uid: uid });
             }
+            setStatus('responding', 'Готово');
             res.json({ status: 'success', message: `Удалено писем: ${uids.length}` });
         } finally {
             lock.release();
@@ -203,11 +257,14 @@ app.post('/delete-mails', async (req: Request, res: Response) => {
         }
     } catch (error: any) {
         res.status(500).json({ status: 'error', message: error.message });
+    } finally {
+      setTimeout(() => resetStatus(), 3000);
     }
 });
 
 // Очистка корзины (без ИИ, просто удаляем всё)
 app.post('/empty-trash', async (req: Request, res: Response) => {
+    setStatus('thinking', 'Очищаю корзину...');
     try {
         const client = new ImapFlow({
             host: process.env.IMAP_SERVER || process.env.EMAIL_HOST || 'imap.mail.ru',
@@ -261,17 +318,21 @@ app.post('/empty-trash', async (req: Request, res: Response) => {
         await client.logout();
         
         if (trashFolder) {
+            setStatus('responding', 'Готово');
             res.json({ status: 'success', message: `Корзина очищена (папка: ${trashFolder}, удалено: ${deletedCount})` });
         } else {
             res.status(404).json({ status: 'error', message: 'Папка корзины не найдена' });
         }
     } catch (error: any) {
         res.status(500).json({ status: 'error', message: error.message });
+    } finally {
+      setTimeout(() => resetStatus(), 3000);
     }
 });
 
 // Проверка папки спам с анализом
 app.post('/check-spam-folder', async (req: Request, res: Response) => {
+    setStatus('thinking', 'Проверяю папку спам...');
     try {
         console.log("[DEBUG] /check-spam-folder: Начинаем подключение к IMAP...");
         const client = new ImapFlow({
@@ -328,7 +389,7 @@ app.post('/check-spam-folder', async (req: Request, res: Response) => {
                 console.log("[DEBUG] IMAP соединение закрыто.");
                 
                 if (emails.length === 0) {
-                    return res.json({ status: 'success', data: { summary: 'Папка спама пуста.', spam: [] } });
+                   return res.json({ status: 'success', data: { summary: 'Папка спама пуста.', spam: [] } });
                 }
                 
                 console.log(`[DEBUG] Формируем текст для Ollama...`);
@@ -376,11 +437,14 @@ app.post('/check-spam-folder', async (req: Request, res: Response) => {
     } catch (error: any) {
         console.error("[DEBUG] Критическая ошибка /check-spam-folder:", error);
         res.status(500).json({ status: 'error', message: error.message });
+    } finally {
+      setTimeout(() => resetStatus(), 3000);
     }
 });
 
 // Полная очистка папки спам (без передачи UID, чтобы не превышать лимит Telegram в 64 байта)
 app.post('/empty-spam', async (req: Request, res: Response) => {
+    setStatus('thinking', 'Очищаю папку спам...');
     try {
         const client = new ImapFlow({
             host: process.env.IMAP_SERVER || process.env.EMAIL_HOST || 'imap.mail.ru',
@@ -427,16 +491,140 @@ app.post('/empty-spam', async (req: Request, res: Response) => {
         await client.logout();
         
         if (spamFolder) {
+            setStatus('responding', 'Готово');
             res.json({ status: 'success', message: `Папка спам очищена (удалено писем: ${deletedCount})` });
         } else {
             res.status(404).json({ status: 'error', message: 'Папка спама не найдена' });
         }
     } catch (error: any) {
         res.status(500).json({ status: 'error', message: error.message });
+    } finally {
+      setTimeout(() => resetStatus(), 3000);
     }
 });
 
 const PORT = process.env.PORT || 3000;
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+// Эндпоинт для отдачи графа из Graphify в формате D3
+app.get('/api/graph', (req: Request, res: Response) => {
+  try {
+    const graphPath = path.join(__dirname, '../graphify-out/graph.json');
+    const raw: any = JSON.parse(fs.readFileSync(graphPath, 'utf-8'));
+    
+    // Список "шумных" файлов, чьё содержимое не нужно показывать
+    const noisyFiles = ['package.json', 'tsconfig.json', 'docker-compose.yml'];
+    
+    const nodes = raw.nodes
+      .filter((n: any) => {
+        // Убираем внутренности шумных файлов (dependencies, scripts, compilerOptions и т.д.)
+        if (noisyFiles.includes(n.source_file) && !n._callable && n.file_type !== 'concept') {
+          return false;
+        }
+        // Оставляем только файлы, функции и концепты
+        return n.source_file && (
+          n.source_file.endsWith('.ts') || 
+          n.source_file.endsWith('.js') ||
+          n._callable === true ||
+          n.file_type === 'concept'
+        );
+      })
+      .map((n: any) => ({
+        id: n.id,
+        label: n.label,
+        group: n.community || 0,
+        file: n.source_file,
+        callable: n._callable || false,
+	fileType: n.file_type || 'code',
+	external: n.external || false
+      }));
+    
+    
+    const nodeIds = new Set(nodes.map((n: any) => n.id));
+    
+    const links = raw.links
+      .filter((l: any) => nodeIds.has(l.source) && nodeIds.has(l.target))
+      .map((l: any) => ({
+        source: l.source,
+        target: l.target,
+        relation: l.relation
+      }));
+    
+    // Собираем ID узлов, которые реально участвуют в связях
+    const linkedNodeIds = new Set<string>();
+    links.forEach((l: any) => {
+      linkedNodeIds.add(l.source);
+      linkedNodeIds.add(l.target);
+    });
+    
+    // Оставляем только узлы со связями
+    const filteredNodes = nodes.filter((n: any) => linkedNodeIds.has(n.id));
+    
+    res.json({ nodes: filteredNodes, links });
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+// Эндпоинт для чтения содержимого файла или функции
+app.get('/api/code/:nodeId', (req: Request, res: Response) => {
+  try {
+    const nodeId = req.params.nodeId;
+    const graphPath = path.join(__dirname, '../graphify-out/graph.json');
+    const raw: any = JSON.parse(fs.readFileSync(graphPath, 'utf-8'));
+    
+    // Находим узел по ID
+    const node = raw.nodes.find((n: any) => n.id === nodeId);
+    if (!node) {
+      res.status(404).json({ error: 'Узел не найден' });
+      return;
+    }
+    
+    const filePath = path.join(__dirname, '..', node.source_file);
+    
+    // Если узел — функция, читаем файл и вырезаем функцию
+    if (node._callable && node.source_location) {
+      const content = fs.readFileSync(filePath, 'utf-8');
+      const lines = content.split('\n');
+      let startLine = parseInt(node.source_location.replace('L', '')) - 1;
+      while (startLine < lines.length && lines[startLine].trim() === '') startLine++;
+
+      let braceCount = 0;
+      let endLine = startLine;
+      let started = false;
+      for (let i = startLine; i < lines.length; i++) {
+        for (const ch of lines[i]) {
+          if (ch === '{') { braceCount++; started = true; }
+          else if (ch === '}') { braceCount--; }
+        }
+        if (started && braceCount === 0) { endLine = i; break; }
+      }
+
+      const functionCode = lines.slice(startLine, endLine + 1).join('\n');
+      res.json({
+        type: 'function',
+        name: node.label,
+        file: node.source_file,
+        code: functionCode,
+        startLine: startLine + 1
+      });
+    } else {
+      // Узел — файл, читаем целиком
+      const content = fs.readFileSync(filePath, 'utf-8');
+      res.json({
+        type: 'file',
+        name: node.source_file,
+        code: content
+      });
+    }
+  } catch (error: any) {
+    res.status(500).json({ error: error.message });
+  }
+});
+
+app.use(express.static(path.join(__dirname, '../public')));
 
 app.listen(PORT, () => {
     console.log(`🚀 Оркестратор запущен и слушает порт ${PORT}. Жду команд.`);

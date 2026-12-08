@@ -1,0 +1,50 @@
+{
+  "docker-compose.yml": {
+    "mtime": 1795724036.902039,
+    "seen": 1796660166.6171901,
+    "ast_hash": "c02316a6268711fd3b18fa4be26e4352",
+    "semantic_hash": "c02316a6268711fd3b18fa4be26e4352"
+  },
+  "package.json": {
+    "mtime": 1795719398.5569985,
+    "seen": 1796660166.6172152,
+    "ast_hash": "948907fafea3cbe6a6e42a22773acf91",
+    "semantic_hash": "948907fafea3cbe6a6e42a22773acf91"
+  },
+  "src/bot.ts": {
+    "mtime": 1795803470.274662,
+    "seen": 1796660166.61723,
+    "ast_hash": "9ed5c10671ea1493e49a29eef9768b24",
+    "semantic_hash": "9ed5c10671ea1493e49a29eef9768b24"
+  },
+  "src/index.ts": {
+    "mtime": 1795460265.0650427,
+    "seen": 1796660166.6172416,
+    "ast_hash": "3f94f8ffb2397c544afea5ed9cbd43c2",
+    "semantic_hash": "3f94f8ffb2397c544afea5ed9cbd43c2"
+  },
+  "src/orchestrator.ts": {
+    "mtime": 1795975692.907638,
+    "seen": 1796660166.6172533,
+    "ast_hash": "2333545dd52f7353eacb9dcd5cc0028a",
+    "semantic_hash": "2333545dd52f7353eacb9dcd5cc0028a"
+  },
+  "src/test-client.ts": {
+    "mtime": 1795292722.883224,
+    "seen": 1796660166.6172643,
+    "ast_hash": "1800d25caea8e0d09d7e8c53cbf210ec",
+    "semantic_hash": "1800d25caea8e0d09d7e8c53cbf210ec"
+  },
+  "tsconfig.json": {
+    "mtime": 1795460265.0660427,
+    "seen": 1796660166.6172762,
+    "ast_hash": "1e00de52511980bcf0b9bb64a156138f",
+    "semantic_hash": "1e00de52511980bcf0b9bb64a156138f"
+  },
+  "package-lock.json": {
+    "mtime": 1795719398.5499985,
+    "seen": 1796660166.6172864,
+    "ast_hash": "33bed754ddbaa2b27f773b977b407a77",
+    "semantic_hash": "33bed754ddbaa2b27f773b977b407a77"
+  }
+}
